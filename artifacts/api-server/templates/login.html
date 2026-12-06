@@ -569,17 +569,12 @@ document.getElementById('forgot-pwd-link').addEventListener('click', async funct
   this.style.pointerEvents = 'none';
 
   try {
-    if (typeof enviarResetSenha === 'function') {
-      await enviarResetSenha(input.trim().toLowerCase());
-    } else {
-      // Firebase ainda não inicializado — usa backend
-      const res = await fetch('/gl/api/forgot-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: input.trim().toLowerCase() }),
-      });
-      if (!res.ok) { const d = await res.json(); throw new Error(d.error || 'Erro'); }
-    }
+    const res = await fetch('/gl/api/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: input.trim().toLowerCase() }),
+    });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || 'Erro'); }
     const alertEl = document.getElementById('login-alert');
     alertEl.className = 'alert alert-success show';
     alertEl.textContent = '✅ Se o e-mail estiver cadastrado, você receberá um link de redefinição de senha. Verifique sua caixa de entrada (e spam).';

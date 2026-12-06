@@ -151,12 +151,10 @@ def register():
     try:
         from routes.email_utils import send_researcher_welcome_email
         base_url = os.environ.get("BASE_URL", "https://genelink.app")
-        threading.Thread(
-            target=send_researcher_welcome_email,
-            args=(user_dict["username"], user_dict.get("full_name", ""), email,
-                  f"{base_url}/gl/dashboard"),
-            daemon=True,
-        ).start()
+        send_researcher_welcome_email(
+            user_dict["username"], user_dict.get("full_name", ""), email,
+            f"{base_url}/gl/dashboard",
+        )
     except Exception:
         pass
 
@@ -433,49 +431,127 @@ def admin_recovery():
     return jsonify({"ok": True, "message": f"Password updated for {email}. Log in now."})
 
 
-# ── Forgot Password ───────────────────────────────────────────────────────────
+# ── Forgot / Reset Password (own flow, e-mail via email_utils) ───────────────
+
+_RESET_TTL_MINUTES = 60
+_RESET_OK_MSG = "Se o e-mail estiver cadastrado, você receberá um link de redefinição."
+
+
+def _ensure_reset_table(cur):
+    # Created lazily so databases that already exist do not need a migration step.
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS password_resets ("
+        "token_hash TEXT PRIMARY KEY, "
+        "email TEXT NOT NULL, "
+        "expires_at TEXT NOT NULL, "
+        "used INTEGER DEFAULT 0)"
+    )
+
+
+def _public_base_url() -> str:
+    """Base URL used in e-mailed links. Never trusts the Host header if a fixed URL is configured."""
+    base = (os.environ.get("BASE_URL") or "").strip().rstrip("/")
+    if not base and os.environ.get("VERCEL_PROJECT_PRODUCTION_URL"):
+        base = "https://" + os.environ["VERCEL_PROJECT_PRODUCTION_URL"].strip()
+    if not base:
+        base = request.host_url.rstrip("/")
+    return base
+
 
 @auth_bp.route("/forgot-password", methods=["POST"])
+@limiter.limit("3 per minute; 10 per hour")
 def forgot_password():
-    """
-    Backend fallback for sending a Firebase password reset email when the
-    client-side Firebase SDK is unavailable. Uses the Firebase REST API.
-    """
-    import urllib.request as _req
-    import urllib.error as _err
-    import json as _json
+    import hashlib
+    import secrets
 
     data = request.get_json(silent=True) or {}
     raw_email = (data.get("email") or "").strip().lower()
     if not raw_email:
         return jsonify({"error": "E-mail obrigatório"}), 400
-
-    api_key = os.environ.get("FIREBASE_API_KEY", "").strip()
-    if not api_key:
-        return jsonify({"error": "Redefinição de senha não configurada. Contate o administrador."}), 503
+    try:
+        email = validate_email(raw_email)
+    except ValueError:
+        return jsonify({"error": "E-mail inválido"}), 400
 
     try:
-        payload = _json.dumps({
-            "requestType": "PASSWORD_RESET",
-            "email": raw_email,
-        }).encode("utf-8")
-        http_req = _req.Request(
-            f"https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key={api_key}",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with _req.urlopen(http_req, timeout=8) as r:
-            r.read()
-    except _err.HTTPError as e:
-        body = e.read().decode("utf-8", errors="ignore")
-        _log.warning("forgot-password Firebase error: %s %s", e.code, body)
-        # Don't reveal whether the email is registered
-    except Exception as e:
-        _log.warning("forgot-password error: %s", e)
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM users WHERE email = %s", (email,))
+        user = cur.fetchone()
+        reset_url = None
+        if user:
+            _ensure_reset_table(cur)
+            token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            expires = (datetime.now(timezone.utc) + timedelta(minutes=_RESET_TTL_MINUTES)).isoformat()
+            cur.execute("DELETE FROM password_resets WHERE email = %s", (email,))
+            cur.execute(
+                "INSERT INTO password_resets (token_hash, email, expires_at) VALUES (%s, %s, %s)",
+                (token_hash, email, expires),
+            )
+            conn.commit()
+            reset_url = f"{_public_base_url()}/gl/reset-password?token={token}"
+        cur.close()
+        conn.close()
 
-    # Always return success to prevent email enumeration
-    return jsonify({"ok": True, "message": "Se o e-mail estiver cadastrado, você receberá um link de redefinição."})
+        if reset_url:
+            from routes.email_utils import send_password_reset_email
+            if not send_password_reset_email(email, reset_url):
+                _log.error("forgot-password: e-mail could not be sent (check SMTP_* / RESEND_* settings)")
+    except Exception:
+        _log.exception("forgot-password error")
+
+    # Always the same answer, to avoid revealing which e-mails are registered
+    return jsonify({"ok": True, "message": _RESET_OK_MSG})
+
+
+@auth_bp.route("/reset-password", methods=["POST"])
+@limiter.limit("10 per minute; 30 per hour")
+def reset_password():
+    import hashlib
+
+    data = request.get_json(silent=True) or {}
+    token = (data.get("token") or "").strip()
+    new_password = data.get("new_password") or ""
+
+    try:
+        validate_password(new_password)
+    except ValueError:
+        return jsonify({"error": "A senha deve ter entre 8 e 128 caracteres."}), 400
+    if not token:
+        return jsonify({"error": "Link inválido ou expirado."}), 400
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    invalid = jsonify({"error": "Link inválido ou expirado. Peça um novo."}), 400
+
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        _ensure_reset_table(cur)
+        cur.execute(
+            "SELECT email, expires_at, used FROM password_resets WHERE token_hash = %s",
+            (token_hash,),
+        )
+        row = cur.fetchone()
+        if not row or row["used"]:
+            cur.close(); conn.close()
+            return invalid
+        expires = datetime.fromisoformat(row["expires_at"])
+        if datetime.now(timezone.utc) > expires:
+            cur.close(); conn.close()
+            return invalid
+
+        pw_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        cur.execute("UPDATE users SET password_hash = %s WHERE email = %s", (pw_hash, row["email"]))
+        cur.execute("UPDATE password_resets SET used = 1 WHERE token_hash = %s", (token_hash,))
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception:
+        _log.exception("reset-password error")
+        return jsonify({"error": "Erro interno. Tente novamente."}), 500
+
+    return jsonify({"ok": True, "message": "Senha redefinida. Você já pode entrar."})
 
 
 # ── Logout ────────────────────────────────────────────────────────────────────

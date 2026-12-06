@@ -146,19 +146,17 @@ def verify_institution(inst_id):
             login_url  = f"{base_url}/login#instituicao"
             try:
                 from routes.email_utils import send_institution_approval_email
-                threading.Thread(
-                    target=send_institution_approval_email,
-                    kwargs={
-                        "inst_name" : inst_name,
-                        "inst_short": inst_short,
-                        "to_email"  : to_email,
-                        "login_url" : login_url,
-                    },
-                    daemon=True,
-                ).start()
+                # Sent synchronously: on Vercel the function is frozen as soon as
+                # the response is returned, so background threads never finish.
+                sent = send_institution_approval_email(
+                    inst_name=inst_name,
+                    inst_short=inst_short,
+                    to_email=to_email,
+                    login_url=login_url,
+                )
                 _log.info(
-                    "Approval email queued for institution %d ('%s') -> %s",
-                    inst_id, inst_name, to_email,
+                    "Approval email sent=%s for institution %d ('%s') -> %s",
+                    sent, inst_id, inst_name, to_email,
                 )
             except Exception:
                 _log.exception(

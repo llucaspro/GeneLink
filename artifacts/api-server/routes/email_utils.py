@@ -28,7 +28,7 @@ def _html_to_plain(html: str) -> str:
 
 # ── Gmail / SMTP (primary) ────────────────────────────────────────────────────
 
-def _send_via_smtp(to_addr: str, subject: str, html_body: str, retries: int = 2) -> bool:
+def _send_via_smtp(to_addr: str, subject: str, html_body: str, retries: int = 1) -> bool:
     smtp_host = os.environ.get("SMTP_HOST", "smtp.gmail.com")
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     from_addr = os.environ.get("SMTP_FROM", "")
@@ -58,11 +58,11 @@ def _send_via_smtp(to_addr: str, subject: str, html_body: str, retries: int = 2)
         try:
             if smtp_port == 465:
                 ctx = ssl.create_default_context()
-                with smtplib.SMTP_SSL(smtp_host, 465, context=ctx, timeout=15) as s:
+                with smtplib.SMTP_SSL(smtp_host, 465, context=ctx, timeout=10) as s:
                     s.login(smtp_user, smtp_pass)
                     s.sendmail(from_addr, [to_addr], _msg().as_string())
             else:
-                with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as s:
+                with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as s:
                     s.ehlo(); s.starttls(); s.ehlo()
                     s.login(smtp_user, smtp_pass)
                     s.sendmail(from_addr, [to_addr], _msg().as_string())
@@ -206,6 +206,28 @@ def send_researcher_welcome_email(username: str, full_name: str, to_email: str, 
           </a>
         </div>
         <p style="color:#6b7280;font-size:13px">Seu usuário: <strong>@{username}</strong></p>
+        <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0">
+        <p style="color:#9ca3af;font-size:12px;text-align:center">GeneLink · Este é um e-mail automático.</p>
+      </div>
+    </div>"""
+    return send_email(to_email, subject, html)
+
+
+def send_password_reset_email(to_email: str, reset_url: str) -> bool:
+    subject = "🔑 Redefinição de senha — GeneLink"
+    html = f"""
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden">
+      <div style="background:linear-gradient(135deg,#071e33,#1b4f72);padding:32px;text-align:center">
+        <h1 style="color:#fff;margin:0;font-size:22px;font-weight:800">Redefinir senha</h1>
+      </div>
+      <div style="padding:32px">
+        <p style="color:#374151;line-height:1.7">Recebemos um pedido para redefinir a senha da sua conta no <strong>GeneLink</strong>. O link abaixo vale por <strong>1 hora</strong> e só pode ser usado uma vez.</p>
+        <div style="text-align:center;margin:28px 0">
+          <a href="{reset_url}" style="background:#1b4f72;color:#fff;padding:14px 36px;border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;display:inline-block">
+            Criar nova senha →
+          </a>
+        </div>
+        <p style="color:#6b7280;font-size:13px">Se você não pediu isso, ignore este e-mail: sua senha continua a mesma.</p>
         <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0">
         <p style="color:#9ca3af;font-size:12px;text-align:center">GeneLink · Este é um e-mail automático.</p>
       </div>
