@@ -550,10 +550,18 @@ if os.environ.get("VERCEL"):
     try:
         _conn = get_connection()
         _cur = _conn.cursor()
-        _cur.execute("SELECT 1")
-        DB_AVAILABLE = _cur.fetchone() is not None
+        _cur.execute("SELECT to_regclass('public.users') AS users_table")
+        _row = _cur.fetchone()
+        DB_AVAILABLE = _row is not None
+        _schema_missing = bool(_row) and _row.get("users_table") is None
         _cur.close()
         _conn.close()
+        # Empty database (e.g. a freshly provisioned Neon DB): create the schema
+        # once. init_db() is idempotent (CREATE TABLE IF NOT EXISTS), so a
+        # concurrent cold start is harmless. Existing databases are not touched.
+        if _schema_missing:
+            _log.info("Empty database detected, creating schema")
+            DB_AVAILABLE = bool(init_db())
     except Exception as _db_err:
         _log.error("Database connectivity check failed: %s", _db_err)
 else:

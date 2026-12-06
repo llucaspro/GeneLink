@@ -1,0 +1,12 @@
+GeneLink
+genelink-audit
+attached_assets
+artifacts/mockup-sandbox
+artifacts/api-server/src
+artifacts/api-server/node_modules
+lib
+scripts
+render.yaml
+*.md
+*.zip
+node_modules

@@ -1,7 +1,6 @@
 import os
 import re
 import sqlite3
-from urllib.parse import urlparse, urlunparse
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///database.db")
 DB_TYPE = "sqlite" if DATABASE_URL.startswith("sqlite") else "postgres"
@@ -84,11 +83,9 @@ def get_connection():
     else:
         import psycopg2
         import psycopg2.extras
-        if "pooler.supabase.com" in db_env_url:
-            parsed = urlparse(db_env_url)
-            if parsed.username and "postgres.cbbldgiifqsrgzpfrqxq" not in parsed.username:
-                new_netloc = f"postgres.cbbldgiifqsrgzpfrqxq:{parsed.password}@{parsed.hostname}:{parsed.port}"
-                parsed = parsed._replace(netloc=new_netloc)
-                db_env_url = urlunparse(parsed)
-        raw = psycopg2.connect(db_env_url, cursor_factory=psycopg2.extras.RealDictCursor)
+        raw = psycopg2.connect(
+            db_env_url,
+            cursor_factory=psycopg2.extras.RealDictCursor,
+            connect_timeout=10,
+        )
         return _Connection(raw)
