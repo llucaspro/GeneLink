@@ -134,12 +134,8 @@ def inst_register():
     try:
         from routes.email_utils import send_institution_pending_email
         base_url = os.environ.get("BASE_URL", "https://genelink.app")
-        threading.Thread(
-            target=send_institution_pending_email,
-            args=(name, cnpj or "N/A", email, base_url),
-            daemon=True,
-        ).start()
-        _log.info("Pending-approval email queued for institution '%s' -> %s", name, email)
+        sent = send_institution_pending_email(name, cnpj or "N/A", email, base_url)
+        _log.info("Pending-approval email sent=%s for institution '%s' -> %s", sent, name, email)
     except Exception:
         _log.warning("Could not queue pending-approval email for '%s'", name)
 

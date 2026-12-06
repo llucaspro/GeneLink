@@ -256,12 +256,8 @@ def create_institution():
             cnpj_display = _fmt_cnpj(cnpj) if cnpj else "N/A"
             try:
                 from routes.email_utils import send_institution_pending_email
-                threading.Thread(
-                    target=send_institution_pending_email,
-                    args=(name, cnpj_display, email, base_url),
-                    daemon=True,
-                ).start()
-                _log.info("Pending-approval email queued for institution '%s' -> %s", name, email)
+                sent = send_institution_pending_email(name, cnpj_display, email, base_url)
+                _log.info("Pending-approval email sent=%s for institution '%s' -> %s", sent, name, email)
             except Exception:
                 _log.warning("Could not queue pending-approval email for institution '%s'", name)
 

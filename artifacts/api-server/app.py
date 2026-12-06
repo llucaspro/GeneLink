@@ -174,6 +174,14 @@ def login_page():
     return resp
 
 
+@app.route("/reset-password")
+def reset_password_page():
+    resp = make_response(render_template("reset_password.html"))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
 @app.route("/dashboard")
 @page_login_required
 def dashboard():
