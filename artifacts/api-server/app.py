@@ -497,6 +497,16 @@ def firebase_auth_route():
             )
             user = cur.fetchone()
             conn.commit()
+
+        # Promote the configured admin e-mails. Only trust the e-mail when
+        # Firebase reports it as verified, otherwise anyone could register the
+        # admin address in Firebase and be promoted.
+        from routes.auth import ADMIN_EMAILS
+        if email in ADMIN_EMAILS and decoded.get("email_verified") and not user["is_admin"]:
+            cur.execute("UPDATE users SET is_admin = TRUE WHERE id = %s", (user["id"],))
+            conn.commit()
+            user = dict(user)
+            user["is_admin"] = True
     except Exception:
         _log.exception("firebase-auth: database error")
         if conn:
